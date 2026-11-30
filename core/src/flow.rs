@@ -75,7 +75,7 @@ pub fn parse_mmd(path: &str, content: &str) -> Result<FlowGraph> {
             if lhs == "[*]" {
                 // Initial transition
                 if !initial.contains(&rhs) {
-                    initial.push(rhs.clone());
+                    initial.push(rhs);
                 }
                 // [*] is not stored as a real state
             } else if rhs == "[*]" {
