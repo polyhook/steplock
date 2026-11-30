@@ -5,6 +5,20 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use tempfile::TempDir;
 
+/// Evaluate one checklist alone and apply its reset, as `run` does when nothing else blocks.
+fn evaluate(
+    event: &HookEvent,
+    steplock_dir: &Path,
+    checklist_dir: &Path,
+) -> Result<Option<HookResponse>> {
+    let mut pending = Vec::new();
+    let resp = evaluate_checklist(event, steplock_dir, checklist_dir, &mut pending)?;
+    for reset in pending {
+        reset.apply()?;
+    }
+    Ok(resp)
+}
+
 const LINEAR_FLOW: &str = r"stateDiagram-v2
     [*] --> clean_code
     clean_code --> tests_pass
@@ -91,7 +105,7 @@ fn empty_session_id_creates_and_reuses_a_fallback_scope_key() {
     let (steplock_dir, checklist_dir) = setup(tmp.path(), "gate", "session", LINEAR_FLOW);
     let event = make_event("");
 
-    evaluate_checklist(&event, &steplock_dir, &checklist_dir).unwrap();
+    evaluate(&event, &steplock_dir, &checklist_dir).unwrap();
     let fallback_path = steplock_dir.join("sessions").join("fallback-id");
     let scope = fs::read_to_string(&fallback_path)
         .unwrap()
@@ -102,7 +116,7 @@ fn empty_session_id_creates_and_reuses_a_fallback_scope_key() {
 
     // A second event with no session id must land in the same scope, so
     // checklist progress survives callers that do not supply a session id.
-    evaluate_checklist(&event, &steplock_dir, &checklist_dir).unwrap();
+    evaluate(&event, &steplock_dir, &checklist_dir).unwrap();
     let scope_again = fs::read_to_string(&fallback_path)
         .unwrap()
         .trim()
@@ -115,7 +129,7 @@ fn single_transition_state_precomputes_next_state() {
     let tmp = TempDir::new().unwrap();
     let (steplock_dir, checklist_dir) = setup(tmp.path(), "gate", "session", LINEAR_FLOW);
 
-    evaluate_checklist(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap();
+    evaluate(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap();
 
     let state = load_state(&state_path(&steplock_dir, "sess-1", "gate")).unwrap();
     assert_eq!(state.current_state, "clean_code");
@@ -137,7 +151,7 @@ fn branching_state_leaves_next_state_unset_and_lists_every_choice() {
     let tmp = TempDir::new().unwrap();
     let (steplock_dir, checklist_dir) = setup(tmp.path(), "gate", "session", BRANCHING_FLOW);
 
-    let resp = evaluate_checklist(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap();
+    let resp = evaluate(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap();
     let message = block_message(resp);
 
     let state = load_state(&state_path(&steplock_dir, "sess-1", "gate")).unwrap();
@@ -168,7 +182,7 @@ fn state_missing_from_the_flow_is_skipped() {
     // Simulates flow.mmd being edited mid-session: the stored state is gone.
     save_state(&path, &init_state("gate", "state_that_was_removed")).unwrap();
 
-    let resp = evaluate_checklist(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap();
+    let resp = evaluate(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap();
     assert!(resp.is_none(), "an unknown state must not block forever");
 }
 
@@ -182,9 +196,8 @@ fn step_counter_counts_visited_states() {
     state.visited = vec!["clean_code".to_owned()];
     save_state(&path, &state).unwrap();
 
-    let message = block_message(
-        evaluate_checklist(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap(),
-    );
+    let message =
+        block_message(evaluate(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap());
     assert!(
         message.starts_with("[gate: 2/2] Do the tests pass?"),
         "message was: {message}"
@@ -196,9 +209,8 @@ fn reset_always_blocks_without_writing_session_state() {
     let tmp = TempDir::new().unwrap();
     let (steplock_dir, checklist_dir) = setup(tmp.path(), "gate", "always", LINEAR_FLOW);
 
-    let message = block_message(
-        evaluate_checklist(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap(),
-    );
+    let message =
+        block_message(evaluate(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap());
     assert!(message.contains("When done, retry your original command."));
     assert!(!message.contains("ack.sh"), "message was: {message}");
     assert!(
@@ -224,7 +236,7 @@ fn completed_checklist_approves_once_and_restarts() {
     state.visited = vec!["clean_code".to_owned(), "tests_pass".to_owned()];
     save_state(&path, &state).unwrap();
 
-    let resp = evaluate_checklist(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap();
+    let resp = evaluate(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap();
     assert!(resp.is_none(), "a complete checklist approves the attempt");
 
     let reset = load_state(&path).unwrap();
@@ -237,6 +249,6 @@ fn completed_checklist_approves_once_and_restarts() {
     assert_eq!(lines[0]["session"], "sess-1");
 
     // The next attempt blocks again from the top.
-    let next = evaluate_checklist(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap();
+    let next = evaluate(&make_event("sess-1"), &steplock_dir, &checklist_dir).unwrap();
     assert!(matches!(next, Some(HookResponse::Block { .. })));
 }

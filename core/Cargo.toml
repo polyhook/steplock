@@ -92,6 +92,7 @@ trivially_copy_pass_by_ref = "deny"
 verbose_file_reads = "deny"
 unused_self = "deny"
 mem_forget = "deny"
+needless_for_each = "deny"
 
 [dependencies]
 cel-interpreter = "0.10"

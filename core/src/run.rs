@@ -59,9 +59,10 @@ pub fn run_with_global(
         return Ok(HookResponse::Approve);
     }
 
+    let mut pending = Vec::new();
     let project_checklists = checklist_dirs(&project_dir)?;
     for checklist_dir in &project_checklists {
-        if let Some(resp) = evaluate_checklist(event, &project_dir, checklist_dir)? {
+        if let Some(resp) = evaluate_checklist(event, &project_dir, checklist_dir, &mut pending)? {
             return Ok(resp);
         }
     }
@@ -78,12 +79,16 @@ pub fn run_with_global(
             if shadowed {
                 continue;
             }
-            if let Some(resp) = evaluate_checklist(event, global, &checklist_dir)? {
+            if let Some(resp) = evaluate_checklist(event, global, &checklist_dir, &mut pending)? {
                 return Ok(resp);
             }
         }
     }
 
+    // Every matching checklist is complete: only now restart them.
+    for reset in pending {
+        reset.apply()?;
+    }
     Ok(HookResponse::Approve)
 }
 

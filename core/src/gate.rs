@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::audit;
 use crate::cel_eval;
@@ -12,11 +12,43 @@ use crate::flow::{parse_mmd, FlowGraph};
 use crate::scripts;
 use crate::state::{init_state, load_state, save_state, HookEvent, HookResponse, SessionState};
 
+/// A completed checklist whose restart waits until every checklist approves the event.
+///
+/// Restarting it at once would undo it when a later checklist blocks the same event, so
+/// with two matching checklists the agent could never finish both.
+pub(crate) struct PendingReset {
+    steplock_dir: PathBuf,
+    checklist: String,
+    initial_state: String,
+    state_path: PathBuf,
+    scope_key: String,
+}
+
+impl PendingReset {
+    /// Restart the checklist so the next matching event walks it again.
+    pub(crate) fn apply(self) -> Result<()> {
+        audit::append(
+            &self.steplock_dir,
+            "complete",
+            &self.checklist,
+            "[*]",
+            &self.scope_key,
+        );
+        save_state(
+            &self.state_path,
+            &init_state(&self.checklist, &self.initial_state),
+        )
+    }
+}
+
 /// Evaluate one checklist. Returns `Some(Block)` when it blocks the event, `None` otherwise.
+/// A completed checklist is pushed to `pending` instead of being restarted; the caller
+/// applies those resets only when no checklist blocks the event.
 pub(crate) fn evaluate_checklist(
     event: &HookEvent,
     steplock_dir: &Path,
     checklist_dir: &Path,
+    pending: &mut Vec<PendingReset>,
 ) -> Result<Option<HookResponse>> {
     let checklist_name = checklist_dir
         .file_name()
@@ -67,6 +99,7 @@ pub(crate) fn evaluate_checklist(
             initial_state,
             &flow,
             config.allow_preview_request,
+            pending,
         ),
     }
 }
@@ -113,6 +146,7 @@ fn block_reset_session(
     initial_state: &str,
     flow: &FlowGraph,
     allow_preview: bool,
+    pending: &mut Vec<PendingReset>,
 ) -> Result<Option<HookResponse>> {
     let scope_key = get_scope_key(event, steplock_dir)?;
     let session_dir = steplock_dir
@@ -128,11 +162,16 @@ fn block_reset_session(
         init_state(checklist_name, initial_state)
     };
 
-    // Checklist complete — approve this attempt and reset state so the
-    // next invocation starts the checklist fresh.
+    // Checklist complete — approve this attempt. The caller restarts it once every
+    // checklist approves, so a later blocking checklist does not undo it.
     if state.is_complete() {
-        audit::append(steplock_dir, "complete", checklist_name, "[*]", &scope_key);
-        save_state(&state_path, &init_state(checklist_name, initial_state))?;
+        pending.push(PendingReset {
+            steplock_dir: steplock_dir.to_path_buf(),
+            checklist: checklist_name.to_owned(),
+            initial_state: initial_state.to_owned(),
+            state_path,
+            scope_key,
+        });
         return Ok(None);
     }
 
