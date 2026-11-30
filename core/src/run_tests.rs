@@ -699,3 +699,58 @@ fn complete_event_written_to_audit_log() {
         Some("sess-audit")
     );
 }
+
+fn complete_state(root: &Path, checklist: &str, visited: &str) {
+    let session_dir = root.join(".steplock/sessions/sess-1").join(checklist);
+    fs::create_dir_all(&session_dir).unwrap();
+    let state = SessionState {
+        checklist: checklist.to_owned(),
+        current_state: "[*]".to_owned(),
+        next_state: None,
+        transitions: vec![],
+        flow_transitions: HashMap::new(),
+        visited: vec![visited.to_owned()],
+    };
+    save_state(&session_dir.join("state.json"), &state).unwrap();
+}
+
+fn current_state(root: &Path, checklist: &str) -> String {
+    let path = root
+        .join(".steplock/sessions/sess-1")
+        .join(checklist)
+        .join("state.json");
+    load_state(&path).unwrap().current_state
+}
+
+#[test]
+fn completed_checklist_stays_complete_while_a_later_checklist_blocks() {
+    let tmp = TempDir::new().unwrap();
+    setup_checklist(tmp.path());
+    let second = tmp.path().join(".steplock/checklists/second-gate");
+    fs::create_dir_all(&second).unwrap();
+    fs::copy(
+        tmp.path()
+            .join(".steplock/checklists/quality-gate/config.toml"),
+        second.join("config.toml"),
+    )
+    .unwrap();
+    fs::write(
+        second.join("flow.mmd"),
+        "stateDiagram-v2\n    [*] --> docs\n    docs --> [*]\n    docs: Did you update docs?\n",
+    )
+    .unwrap();
+    let event = make_event("tool:before", "bash", "git push origin main", "sess-1");
+
+    // quality-gate is done; second-gate still blocks, so quality-gate must stay done.
+    complete_state(tmp.path(), "quality-gate", "clean_code");
+    let blocked = run(&event, tmp.path()).unwrap();
+    assert!(matches!(blocked, HookResponse::Block { .. }));
+    assert_eq!(current_state(tmp.path(), "quality-gate"), "[*]");
+
+    // Both done: approve, then restart both for the next attempt.
+    complete_state(tmp.path(), "second-gate", "docs");
+    let approved = run(&event, tmp.path()).unwrap();
+    assert!(matches!(approved, HookResponse::Approve));
+    assert_eq!(current_state(tmp.path(), "quality-gate"), "clean_code");
+    assert_eq!(current_state(tmp.path(), "second-gate"), "docs");
+}

@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `state.json` writes are now fsynced before the atomic rename, so a crash or power loss can no longer leave an empty or truncated session state. A failed write no longer leaves a `state.json.tmp.<pid>` file behind
+- With two or more checklists matching the same event, a finished checklist restarted as soon as a later one blocked, so the agent could never finish them all and the gate blocked forever. A finished checklist now restarts only when every matching checklist approves the event
 
 ### Deprecated
 - `ack.sh` and `preview.sh` are still written to each session dir so old sessions keep working, but no message mentions them. They will be removed in a future release
