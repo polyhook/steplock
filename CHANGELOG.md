@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `state.json` writes are now fsynced before the atomic rename, so a crash or power loss can no longer leave an empty or truncated session state. A failed write no longer leaves a `state.json.tmp.<pid>` file behind
 
+### Security
+- Updated `serde_json` to a release that fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 (stack overflow on untrusted input) and RUSTSEC-2026-0659
+
 ### Deprecated
 - `ack.sh` and `preview.sh` are still written to each session dir so old sessions keep working, but no message mentions them. They will be removed in a future release
 

@@ -8,6 +8,10 @@ ignore = [
     # for WASM; no safe upgrade exists. Filed against polyhook separately.
     { id = "RUSTSEC-2024-0436", reason = "transitive via polyhook-core (WASM allocator, not used in native builds)" },
     { id = "RUSTSEC-2022-0054", reason = "transitive via polyhook-core (WASM allocator, not used in native builds)" },
+    # chrono is unmaintained, not vulnerable, and has no patched release.
+    # cel-interpreter also needs it for the CEL time functions, so steplock
+    # cannot drop it alone. Remove this entry when cel-interpreter moves off chrono.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained notice only; also transitive via cel-interpreter" },
 ]
 
 [licenses]
